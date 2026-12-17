@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Church Verse Display</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#fbf8f2;--ink:#1f1a17;--muted:#6b625a;--line:#d9d1c5;--accent:#7a1f2b;--panel:#f1ebe0}
+@media (prefers-color-scheme:dark){:root{--bg:#14110f;--ink:#f3ede4;--muted:#a79d90;--line:#3a332d;--accent:#e0a458;--panel:#1d1915}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font-family:Georgia,"Times New Roman",serif;display:flex;flex-direction:column}
+.bar{display:flex;flex-wrap:wrap;gap:8px;padding:12px;background:var(--panel);border-bottom:1px solid var(--line);font-family:system-ui,sans-serif}
+.bar input,.bar select,.bar button,#pend button{font:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+.bar button.main,#pend button.main{background:var(--accent);color:var(--bg);border-color:var(--accent);cursor:pointer}
+.bar button.live{background:#1c7c3a;color:#fff;border-color:#1c7c3a}
+#ref{flex:1 1 200px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;width:100%}
+.chips button{padding:6px 12px;border-radius:999px}
+.chips button.on{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center;width:100%}
+.row label{font-size:15px;display:flex;gap:6px;align-items:center}
+#setup{display:none;padding:12px;font-family:system-ui,sans-serif;background:var(--panel);border-bottom:1px solid var(--line)}
+#setup input{width:100%;max-width:520px;font-size:16px;padding:10px;margin:6px 0;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+#heard{font-family:system-ui,sans-serif;font-size:15px;color:var(--muted);padding:8px 12px;border-bottom:1px solid var(--line);min-height:2.4em}
+#ext{display:none;font-family:system-ui,sans-serif;font-size:15px;padding:8px 12px;border-bottom:1px solid var(--line);align-items:center;gap:8px;flex-wrap:wrap}
+#ext button{font:inherit;font-size:16px;padding:8px 14px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);cursor:pointer}
+#pend{display:none;font-family:system-ui,sans-serif;padding:12px;border-bottom:3px solid var(--accent);background:var(--panel)}
+#pend h2{margin:0 0 6px;font-size:1.1rem;color:var(--accent)}
+#pend p{margin:0 0 10px;max-height:9em;overflow:auto;white-space:pre-wrap;font-family:Georgia,serif;font-size:1.05rem}
+main{flex:1;overflow:auto;padding:5vh 6vw}
+#where{font-size:clamp(1.4rem,3.5vw,2.6rem);color:var(--accent);margin:0 0 .6em;font-weight:700}
+#text{font-size:var(--fs,2.4rem);line-height:1.45;white-space:pre-wrap;max-width:60em;margin:0}
+#note{font-family:system-ui,sans-serif;color:var(--muted);font-size:.95rem;margin-top:2em}
+#msg{font-family:system-ui,sans-serif;color:var(--muted);font-size:1.1rem}
+body.show .bar,body.show #setup,body.show #heard,body.show #pend,body.show #ext{display:none!important}
+</style>
+</head>
+<body>
+<div id="setup">
+  <label>Paste your API.Bible key (it stays on this computer only):</label><br>
+  <input id="key" type="text" placeholder="API key" autocomplete="off" autocapitalize="off" spellcheck="false" style="-webkit-text-security:disc">
+  <button id="saveKey" style="padding:10px 14px;font-size:16px">Save key</button>
+</div>
+<div class="bar">
+  <input id="ref" placeholder="Type a verse, e.g. John 3:16" autocomplete="off">
+  <button id="go" class="main">Show verse</button>
+  <select id="ver" aria-label="Bible version"></select>
+  <input id="filter" placeholder="Find a version" style="width:140px">
+  <div class="chips" id="chips"></div>
+  <div class="row">
+    <button id="listen" class="main">Listen</button>
+    <label><input type="checkbox" id="auto"> Send straight to the screen (no confirm)</label>
+  </div>
+  <div class="row">
+    <button id="proj">Open projector screen</button>
+    <button id="smaller">A−</button>
+    <button id="bigger">A+</button>
+    <button id="full">Screen mode</button>
+    <button id="keyBtn">Key</button>
+  </div>
+</div>
+<div id="heard"></div>
+<div id="ext"><span>Other versions (opens a web page):</span> <button data-v="NIV">NIV</button> <button data-v="NKJV">NKJV</button> <button data-v="TPT">TPT</button></div>
+<div id="pend">
+  <h2 id="pref"></h2>
+  <p id="ptext"></p>
+  <button class="main" id="send">Send to screen</button>
+  <button id="dismiss">Dismiss</button>
+</div>
+<main>
+  <h1 id="where"></h1>
+  <p id="text"></p>
+  <p id="msg">Type a verse above and tap Show verse, or tap Listen.</p>
+  <p id="note"></p>
+</main>
+<script>
+var BASES=["https://rest.api.bible/v1","https://api.scripture.api.bible/v1"];
+var KEY="",bibles=[],cur="",fs=2.4,proj=null,shown=null,pend=null,lastPid="",lastT=0,rec=null,listening=false;
+var $=function(i){return document.getElementById(i)};
+function store(k,v){try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}}
+
+var BOOKS="Genesis:GEN,Exodus:EXO,Leviticus:LEV,Numbers:NUM,Deuteronomy:DEU,Joshua:JOS,Judges:JDG,Ruth:RUT,1 Samuel:1SA,2 Samuel:2SA,1 Kings:1KI,2 Kings:2KI,1 Chronicles:1CH,2 Chronicles:2CH,Ezra:EZR,Nehemiah:NEH,Esther:EST,Job:JOB,Psalms:PSA,Proverbs:PRO,Ecclesiastes:ECC,Song of Solomon:SNG,Isaiah:ISA,Jeremiah:JER,Lamentations:LAM,Ezekiel:EZK,Daniel:DAN,Hosea:HOS,Joel:JOL,Amos:AMO,Obadiah:OBA,Jonah:JON,Micah:MIC,Nahum:NAM,Habakkuk:HAB,Zephaniah:ZEP,Haggai:HAG,Zechariah:ZEC,Malachi:MAL,Matthew:MAT,Mark:MRK,Luke:LUK,John:JHN,Acts:ACT,Romans:ROM,1 Corinthians:1CO,2 Corinthians:2CO,Galatians:GAL,Ephesians:EPH,Philippians:PHP,Colossians:COL,1 Thessalonians:1TH,2 Thessalonians:2TH,1 Timothy:1TI,2 Timothy:2TI,Titus:TIT,Philemon:PHM,Hebrews:HEB,James:JAS,1 Peter:1PE,2 Peter:2PE,1 John:1JN,2 John:2JN,3 John:3JN,Jude:JUD,Revelation:REV".split(",").map(function(s){var p=s.split(":");return{full:p[0].toLowerCase(),n:p[0].toLowerCase().replace(/\s/g,""),id:p[1]}});
+var ALIAS={jn:"JHN",jhn:"JHN",ps:"PSA",psalm:"PSA",psa:"PSA",songofsongs:"SNG",songsofsolomon:"SNG",songs:"SNG",song:"SNG",phil:"PHP",philip:"PHP",php:"PHP",phm:"PHM",rev:"REV",revelations:"REV",mt:"MAT",mk:"MRK",lk:"LUK",gen:"GEN",ex:"EXO",deut:"DEU",heb:"HEB",jas:"JAS",jm:"JAS"};
+
+function findBook(raw){
+  var s=raw.toLowerCase().replace(/[.\s]/g,"").replace(/^first/,"1").replace(/^second/,"2").replace(/^third/,"3").replace(/^iii/,"3").replace(/^ii/,"2").replace(/^i(?=[a-z])/,"1");
+  if(ALIAS[s])return ALIAS[s];
+  var i,b;
+  for(i=0;i<BOOKS.length;i++){b=BOOKS[i];if(b.n===s)return b.id}
+  if(s.length<2)return null;
+  for(i=0;i<BOOKS.length;i++){b=BOOKS[i];if(b.n.indexOf(s)===0)return b.id}
+  return null;
+}
+function parseRef(t){
+  var m=t.trim().match(/^((?:[1-3]|i{1,3}|first|second|third)?\s*[a-z][a-z.\s]*?)\s*(\d+)(?:\s*[:.]\s*(\d+)(?:\s*[-–]\s*(\d+))?)?$/i);
+  if(!m)return null;
+  var id=findBook(m[1]);if(!id)return null;
+  if(!m[3])return id+"."+m[2];
+  if(!m[4])return id+"."+m[2]+"."+m[3];
+  return id+"."+m[2]+"."+m[3]+"-"+id+"."+m[2]+"."+m[4];
+}
+
+/* ---- understanding spoken verses ---- */
+var ONES={zero:0,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,eleven:11,twelve:12,thirteen:13,fourteen:14,fifteen:15,sixteen:16,seventeen:17,eighteen:18,nineteen:19};
+var TENS={twenty:20,thirty:30,forty:40,fifty:50,sixty:60,seventy:70,eighty:80,ninety:90};
+function words2digits(s){
+  var t=s.replace(/-/g," ").split(/\s+/),out=[],i=0;
+  while(i<t.length){
+    var w=t[i];
+    if(w in ONES||w in TENS||w==="hundred"){
+      var cur=0,j=i,any=false;
+      while(j<t.length){
+        var x=t[j],r=cur%100;
+        if(x in TENS&&r===0){cur+=TENS[x];any=true;j++}
+        else if(x in ONES&&ONES[x]>=10&&r===0){cur+=ONES[x];any=true;j++}
+        else if(x in ONES&&ONES[x]<10&&(r===0||(r>=20&&r%10===0))){cur+=ONES[x];any=true;j++}
+        else if(x==="hundred"&&cur<100){cur=(cur||1)*100;any=true;j++}
+        else if(x==="and"&&any&&cur>=100&&cur%100===0&&(t[j+1] in ONES||t[j+1] in TENS)){j++}
+        else break;
+      }
+      if(!any){out.push(w);i++}else{out.push(String(cur));i=j}
+    }else{out.push(w);i++}
+  }
+  return out.join(" ");
+}
+function fixOrdinals(s){
+  var b="(?=(samuel|kings|chronicles|corinthians|thessalonians|timothy|peter|john)\\b)";
+  return s.replace(new RegExp("\\b(first|1st)\\s+"+b,"g"),"1 ").replace(new RegExp("\\b(second|2nd)\\s+"+b,"g"),"2 ").replace(new RegExp("\\b(third|3rd)\\s+(?=john\\b)","g"),"3 ");
+}
+var NAMES=BOOKS.map(function(b){return b.full}).concat(["psalm","songs of solomon","song of songs","revelations"]).sort(function(a,b){return b.length-a.length}).map(function(n){return n.replace(/ /g,"\\s+")});
+var RE=new RegExp("\\b("+NAMES.join("|")+")\\s+(?:chapter\\s+)?(\\d{1,3})(?:(?:\\s*[:.]\\s*|\\s+verses?\\s+|\\s+)(\\d{1,3})(?:\\s*(?:-|–|to|through)\\s*(\\d{1,3}))?)?","gi");
+function findSpoken(text){
+  var t=words2digits(fixOrdinals(text.toLowerCase())),m,last=null;
+  RE.lastIndex=0;
+  while((m=RE.exec(t))!==null){last=m}
+  if(!last)return null;
+  var id=findBook(last[1].replace(/\s+/g," "));if(!id)return null;
+  var c=last[2],v=last[3],e=last[4];
+  if(!v)return id+"."+c;
+  if(!e)return id+"."+c+"."+v;
+  return id+"."+c+"."+v+"-"+id+"."+c+"."+e;
+}
+
+/* ---- Bible.API ---- */
+async function api(path){
+  var last="";
+  for(var i=0;i<BASES.length;i++){
+    try{
+      var r=await fetch(BASES[i]+path,{headers:{"api-key":KEY}});
+      if(r.status===401||r.status===403)throw new Error("The key was not accepted. Tap Key and check it.");
+      if(!r.ok){last="Not found ("+r.status+")";continue}
+      return await r.json();
+    }catch(e){last=e.message;if(/key was not/.test(last))throw e}
+  }
+  throw new Error(last||"Could not reach API.Bible. Check the internet connection.");
+}
+function say(t){$("msg").textContent=t;$("msg").style.display=t?"block":"none"}
+var EXT=[{id:"ext:ylt",abbreviation:"YLT",name:"Young's Literal Translation (free source)"}];
+function pidToText(pid){
+  var parts=pid.split("-"),a=parts[0].split("."),name="";
+  BOOKS.forEach(function(b){if(b.id===a[0])name=b.full});
+  var s=name+" "+a[1];
+  if(a[2])s+=":"+a[2];
+  if(parts[1])s+="-"+parts[1].split(".")[2];
+  return s;
+}
+async function getExternal(pid){
+  var r;
+  try{r=await fetch("https://bible-api.com/"+encodeURIComponent(pidToText(pid))+"?translation="+cur.slice(4))}
+  catch(e){throw new Error("Could not reach the free Bible source. Check the internet connection.")}
+  if(r.status===429)throw new Error("Too many lookups at once. Wait a few seconds and try again.");
+  if(!r.ok)throw new Error("Could not load that verse from the free Bible source.");
+  var d=await r.json();
+  var txt=(d.verses&&d.verses.length)?d.verses.map(function(v){return "["+v.verse+"] "+v.text.trim()}).join(" "):(d.text||"").trim();
+  return{pid:pid,ref:d.reference,text:txt,copy:(d.translation_name||"")+" (public domain)"};
+}
+async function getPassage(pid){
+  if(cur.indexOf("ext:")===0)return getExternal(pid);
+  var d=await api("/bibles/"+cur+"/passages/"+pid+"?content-type=text&include-notes=false&include-titles=false&include-chapter-numbers=false&include-verse-numbers=true");
+  return{pid:pid,ref:d.data.reference,text:d.data.content.replace(/\n{3,}/g,"\n\n").trim(),copy:d.data.copyright||""};
+}
+async function loadBibles(){
+  say("Loading Bible versions…");
+  try{
+    var d=await api("/bibles?language=eng&include-full-details=false");
+    bibles=d.data;
+    EXT.forEach(function(x){if(!bibles.some(function(b){return b.abbreviation===x.abbreviation}))bibles.push(x)});
+    bibles=bibles.sort(function(a,b){return (a.abbreviation||"").localeCompare(b.abbreviation||"")});
+    fillSelect("");
+    say("Ready. Type a verse above and tap Show verse, or tap Listen.");
+  }catch(e){say(e.message)}
+}
+function label(b){return (b.abbreviationLocal||b.abbreviation)+" – "+b.name}
+function fillSelect(f){
+  var sel=$("ver"),keep=store("ver")||cur;sel.innerHTML="";
+  bibles.filter(function(b){return label(b).toLowerCase().indexOf(f.toLowerCase())>-1}).forEach(function(b){
+    var o=document.createElement("option");o.value=b.id;o.textContent=label(b);sel.appendChild(o)});
+  if(keep&&sel.querySelector('option[value="'+keep+'"]'))sel.value=keep;
+  cur=sel.value;drawChips();
+}
+function drawChips(){
+  var c=$("chips");c.innerHTML="";
+  ["KJV","NLT","AMP","MSG","YLT"].forEach(function(a){
+    var b=bibles.filter(function(x){return x.abbreviation===a||x.abbreviationLocal===a})[0];
+    if(!b)return;
+    var btn=document.createElement("button");btn.textContent=a;
+    if(b.id===cur)btn.className="on";
+    btn.onclick=function(){$("ver").value=b.id;versionChanged(b.id)};
+    c.appendChild(btn);
+  });
+}
+function versionChanged(id){
+  cur=id;store("ver",cur);drawChips();
+  if(shown)present(shown.pid);
+  if(pend)queue(pend.pid);
+}
+
+/* ---- showing verses ---- */
+async function present(pid){
+  if(!cur){say("Choose a Bible version first.");return}
+  say("Loading…");
+  try{shown=await getPassage(pid);paint();say("")}catch(e){say(e.message)}
+}
+function updateExt(){
+  $("ext").style.display=(pend||shown)?"flex":"none";
+}
+function openOther(v){
+  var r=(pend||shown);if(!r)return;
+  var url="https://www.biblegateway.com/passage/?search="+encodeURIComponent(r.ref)+"&version="+v;
+  var YV={NIV:111,NKJV:114,TPT:1849};
+  var pp=r.pid.split("-"),yv=pp[0];
+  if(pp[1])yv+="-"+pp[1].split(".")[2];
+  url="https://www.bible.com/bible/"+YV[v]+"/"+yv+"."+v;
+  var w=window.open(url,"churchOther","width=1100,height=700");
+  if(!w)say("The web page was blocked. Allow pop-ups for this page and try again.");
+}
+Array.prototype.forEach.call(document.querySelectorAll("#ext button"),function(b){b.onclick=function(){openOther(b.getAttribute("data-v"))}});
+function paint(){
+  updateExt();
+  if(!shown)return;
+  $("where").textContent=shown.ref;$("text").textContent=shown.text;$("note").textContent=shown.copy;
+  pushProj();
+}
+async function queue(pid){
+  try{
+    pend=await getPassage(pid);
+    $("pref").textContent="Heard: "+pend.ref;$("ptext").textContent=pend.text;$("pend").style.display="block";updateExt();
+  }catch(e){say(e.message)}
+}
+$("send").onclick=function(){if(pend){shown=pend;pend=null;$("pend").style.display="none";paint()}};
+$("dismiss").onclick=function(){pend=null;$("pend").style.display="none";updateExt()};
+function typed(){
+  var pid=parseRef($("ref").value);
+  if(!pid){say("I could not read that. Try something like John 3:16 or Romans 8:28-30.");return}
+  present(pid);
+}
+
+/* ---- projector window ---- */
+function openProj(){
+  proj=window.open("","churchProjector","width=1100,height=700");
+  if(!proj){say("The projector window was blocked. Allow pop-ups for this page and try again.");return}
+  proj.document.open();
+  proj.document.write("<!DOCTYPE html><meta charset=utf-8><title>Projector</title><style>html,body{height:100%;margin:0}body{background:#14110f;color:#f3ede4;font-family:Georgia,serif;padding:6vh 6vw;box-sizing:border-box;overflow:hidden}h1{color:#e0a458;font-size:clamp(1.6rem,4vw,3rem);margin:0 0 .6em}p{font-size:var(--fs,3rem);line-height:1.4;white-space:pre-wrap;margin:0}small{display:block;margin-top:2em;color:#a79d90;font:1rem system-ui}</style><h1 id=w></h1><p id=t></p><small id=c></small>");
+  proj.document.close();
+  pushProj();
+}
+function pushProj(){
+  if(!proj||proj.closed)return;
+  try{
+    var d=proj.document;
+    d.documentElement.style.setProperty("--fs",(fs*1.2)+"rem");
+    if(shown){d.getElementById("w").textContent=shown.ref;d.getElementById("t").textContent=shown.text;d.getElementById("c").textContent=shown.copy}
+  }catch(e){}
+}
+function size(n){fs=Math.max(1,Math.min(7,fs+n));document.documentElement.style.setProperty("--fs",fs+"rem");pushProj()}
+
+/* ---- listening ---- */
+var VOICE=[["KJV",/\b(k\.?\s?j\.?\s?v|king james)\b/g],["NLT",/\b(n\.?\s?l\.?\s?t|new living( translation)?)\b/g],["AMP",/\b(amplified|a\.?\s?m\.?\s?p)\b/g],["MSG",/\b(m\.?\s?s\.?\s?g|the message (bible|version|translation)|in the message|message bible)\b/g],["YLT",/\b(y\.?\s?l\.?\s?t|young'?s?\s+literal)\b/g]];
+function spokenVersion(text){
+  var t=text.toLowerCase(),best=null,at=-1;
+  VOICE.forEach(function(v){v[1].lastIndex=0;var m;while((m=v[1].exec(t))!==null){if(m.index>at){at=m.index;best=v[0]}}});
+  return best;
+}
+function heard(text){
+  var v=spokenVersion(text);
+  if(v){
+    var b=bibles.filter(function(x){return x.abbreviation===v||x.abbreviationLocal===v})[0];
+    if(!b){$("heard").textContent=v+" is not in your plan, so it was ignored."}
+    else if(b.id!==cur){
+      cur=b.id;$("ver").value=b.id;store("ver",cur);drawChips();
+      if(pend)queue(pend.pid);
+      else if($("auto").checked&&shown)present(shown.pid);
+      else $("heard").textContent="Version changed to "+v+". It will be used for the next verse.";
+    }
+  }
+  var pid=findSpoken(text);
+  if(!pid)return;
+  if(pid===lastPid&&Date.now()-lastT<30000)return;
+  lastPid=pid;lastT=Date.now();
+  if($("auto").checked)present(pid);else queue(pid);
+}
+function fail(msg){listening=false;setListenUI();say(msg)}
+function hint(){
+  if(!window.isSecureContext)return "This page is not on a secure (https) address.";
+  if(window.self!==window.top)return "This page is inside a preview frame. Open its link directly in Chrome.";
+  return "Check the lock icon in Chrome's address bar (Permissions, Microphone, Allow) and the phone's Settings, Apps, Chrome, Permissions, Microphone.";
+}
+function startListen(){
+  var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){fail("This browser can't listen. Please open the page in Google Chrome.");return false}
+  rec=new SR();rec.continuous=true;rec.interimResults=true;rec.lang="en-US";
+  rec.onresult=function(e){
+    for(var i=e.resultIndex;i<e.results.length;i++){
+      var t=e.results[i][0].transcript;
+      $("heard").textContent="Hearing: "+t;
+      if(e.results[i].isFinal)heard(t);
+    }
+  };
+  rec.onerror=function(e){
+    if(e.error==="not-allowed"||e.error==="service-not-allowed")fail("The microphone was refused ("+e.error+"). "+hint());
+    else if(e.error==="audio-capture")fail("No microphone was found (audio-capture).");
+    else if(e.error==="network")say("Listening needs the internet. Check the connection.");
+    else if(e.error!=="no-speech"&&e.error!=="aborted")say("Listening problem: "+e.error);
+  };
+  rec.onend=function(){
+    if(!listening)return;
+    setTimeout(function(){
+      if(!listening)return;
+      try{rec.start()}catch(x){fail("Listening stopped and could not restart ("+x.message+"). Tap Listen again.")}
+    },300);
+  };
+  try{rec.start()}catch(x){fail("Could not start listening: "+x.message);return false}
+  return true;
+}
+function setListenUI(){
+  var b=$("listen");b.textContent=listening?"Stop listening":"Listen";b.className=listening?"live":"main";
+  if(!listening)$("heard").textContent="";
+}
+$("listen").onclick=async function(){
+  if(listening){listening=false;try{rec.stop()}catch(x){}setListenUI();return}
+  say("");
+  if(!window.isSecureContext){say("Chrome blocks the microphone here: this page is not on a secure (https) address. It was opened as "+location.protocol);return}
+  if(window.self!==window.top){say("Chrome blocks the microphone because this page is inside a preview frame. Open its link directly in Chrome.");return}
+  if(navigator.mediaDevices&&navigator.mediaDevices.getUserMedia){
+    try{var st=await navigator.mediaDevices.getUserMedia({audio:true});st.getTracks().forEach(function(t){t.stop()})}
+    catch(e){say("Microphone check failed ("+e.name+"). "+hint());return}
+  }
+  listening=true;setListenUI();
+  startListen();
+};
+
+$("go").onclick=typed;
+$("ref").addEventListener("keydown",function(e){if(e.key==="Enter")typed()});
+$("ver").onchange=function(){versionChanged(this.value)};
+$("filter").oninput=function(){fillSelect(this.value)};
+$("bigger").onclick=function(){size(.3)};
+$("smaller").onclick=function(){size(-.3)};
+$("proj").onclick=openProj;
+$("auto").checked=store("auto")==="1";
+$("auto").onchange=function(){store("auto",this.checked?"1":"0")};
+$("full").onclick=function(){document.body.classList.add("show");if(document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(function(){})};
+document.querySelector("main").onclick=function(){document.body.classList.remove("show")};
+$("keyBtn").onclick=function(){var s=$("setup");s.style.display=s.style.display==="block"?"none":"block"};
+$("saveKey").onclick=function(){KEY=$("key").value.trim();store("apikey",KEY);$("setup").style.display="none";loadBibles()};
+
+KEY=store("apikey")||"";
+if(KEY){loadBibles()}else{$("setup").style.display="block";say("Paste your API key above and tap Save key.")}
+</script>
+</body>
+</html>
